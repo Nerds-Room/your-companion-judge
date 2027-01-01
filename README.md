@@ -29,6 +29,7 @@ Hackathon organizers, mentors, and judges waste hours manually opening hundreds 
   - Frontier models: **OpenAI (ChatGPT)**, **Anthropic (Claude)**, **xAI (Grok)**
   - Deterministic **Forensic-Only** mode if no AI key is provided
 - **Custom Rubric & Human Override:** Edit criteria/weights, adjust final scores manually, and export ranked results to CSV.
+- **Cross-Repo Memory (v2 Optional Add-on via [Cognee](https://github.com/topoteretes/cognee)):** Sync all evaluated repos into an Apache-2.0 knowledge graph and ask cross-repo questions across every submission.
 
 ## Quick Start
 
@@ -39,6 +40,17 @@ npm install
 npm run dev
 ```
 Open `http://localhost:3000`.
+
+### Optional: Enable Cross-Repo Memory (Cognee Sidecar)
+No Cognee account or paid plan is required. Run the optional Python sidecar in a second terminal:
+
+```bash
+cd cognee-service
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+Or via Docker Compose: `cd cognee-service && docker compose up --build`.
 
 ## Public Welfare & Open Source
 Released under the **MIT License**. Free for student communities, non-profits, universities, and public-welfare hackathons to use, customize, and self-host.

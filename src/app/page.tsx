@@ -4,9 +4,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Bot,
+  Brain,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Database,
   Download,
   ExternalLink,
   GitCommit,
@@ -14,6 +16,8 @@ import {
   KeyRound,
   Play,
   Plus,
+  RefreshCw,
+  Send,
   Sparkles,
   Trash2,
   Upload,
@@ -143,18 +147,41 @@ export default function JudgeCompanionPage() {
   const [progress, setProgress] = useState({ done: 0, total: 0 });
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  const [activeTab, setActiveTab] = useState<'evaluate' | 'cognee'>('evaluate');
+  const [cogneeUrl, setCogneeUrl] = useState('http://localhost:8000');
+  const [cogneeDataset, setCogneeDataset] = useState('hackathon_submissions');
+  const [cogneeHealth, setCogneeHealth] = useState<{
+    checked: boolean;
+    ok: boolean;
+    cogneeAvailable?: boolean;
+    error?: string;
+  }>({ checked: false, ok: false });
+  const [cogneeSyncing, setCogneeSyncing] = useState(false);
+  const [cogneeSyncedCount, setCogneeSyncedCount] = useState<number | null>(null);
+  const [cogneeError, setCogneeError] = useState<string | null>(null);
+  const [cogneeSearchType, setCogneeSearchType] = useState<'GRAPH_COMPLETION' | 'INSIGHTS' | 'CHUNKS'>(
+    'GRAPH_COMPLETION'
+  );
+  const [cogneeQuestion, setCogneeQuestion] = useState('');
+  const [cogneeQuerying, setCogneeQuerying] = useState(false);
+  const [cogneeHistory, setCogneeHistory] = useState<
+    Array<{ question: string; answer: string; searchType: string }>
+  >([]);
+
   // Load saved BYOK keys from browser localStorage only
   useEffect(() => {
     try {
       const savedProv = localStorage.getItem('jc_provider') as AIProviderId | null;
       const savedKey = localStorage.getItem('jc_api_key');
       const savedGh = localStorage.getItem('jc_gh_token');
+      const savedCognee = localStorage.getItem('jc_cognee_url');
       if (savedProv && PROVIDER_META[savedProv]) {
         setProvider(savedProv);
         setModel(PROVIDER_META[savedProv].defaultModel);
       }
       if (savedKey) setApiKey(savedKey);
       if (savedGh) setGithubToken(savedGh);
+      if (savedCognee) setCogneeUrl(savedCognee);
     } catch {
       // ignore storage errors
     }
@@ -305,10 +332,150 @@ export default function JudgeCompanionPage() {
     URL.revokeObjectURL(url);
   };
 
+  const checkCogneeHealth = async () => {
+    try {
+      localStorage.setItem('jc_cognee_url', cogneeUrl);
+    } catch {}
+    setCogneeError(null);
+    try {
+      const res = await fetch('/api/cognee', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'health', cogneeUrl }),
+      });
+      const data = (await res.json()) as { ok?: boolean; cognee_available?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setCogneeHealth({ checked: true, ok: false, error: data.error || 'Sidecar unreachable' });
+        return;
+      }
+      setCogneeHealth({ checked: true, ok: true, cogneeAvailable: Boolean(data.cognee_available) });
+    } catch (err) {
+      setCogneeHealth({
+        checked: true,
+        ok: false,
+        error: err instanceof Error ? err.message : 'Failed to reach sidecar',
+      });
+    }
+  };
+
+  const syncToCognee = async () => {
+    if (results.length === 0) return;
+    setCogneeSyncing(true);
+    setCogneeError(null);
+    try {
+      const projects = results.map((r) => ({
+        team: r.submission.team,
+        track: r.submission.track,
+        repo_url: r.submission.repoUrl,
+        full_name: r.forensics.fullName,
+        demo_url: r.submission.demoUrl || '',
+        weighted_score: r.judgeOverrideScore ?? r.weightedScore,
+        commits_inside_window: r.forensics.commitsInsideWindow,
+        commits_before_window: r.forensics.commitsBeforeWindow,
+        created_before_hackathon: r.forensics.createdBeforeHackathon,
+        languages: r.forensics.languages,
+        forensic_flags: r.forensics.forensicFlags,
+        summary: r.summary,
+        strengths: r.strengths,
+        red_flags: r.redFlags,
+        readme_excerpt: r.forensics.readmeExcerpt,
+        file_tree_sample: r.forensics.fileTreeSample,
+      }));
+      const res = await fetch('/api/cognee', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'ingest',
+          cogneeUrl,
+          payload: {
+            projects,
+            dataset_name: cogneeDataset,
+            llm_provider: provider,
+            llm_api_key: apiKey,
+            llm_model: model,
+          },
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; ingested_count?: number; error?: string };
+      if (!res.ok || !data.ok) {
+        setCogneeError(data.error || 'Failed to sync projects into Cognee');
+      } else {
+        setCogneeSyncedCount(data.ingested_count ?? projects.length);
+      }
+    } catch (err) {
+      setCogneeError(err instanceof Error ? err.message : 'Sync failed');
+    } finally {
+      setCogneeSyncing(false);
+    }
+  };
+
+  const askCognee = async (customPrompt?: string) => {
+    const q = (customPrompt ?? cogneeQuestion).trim();
+    if (!q) return;
+    setCogneeQuerying(true);
+    setCogneeError(null);
+    try {
+      const res = await fetch('/api/cognee', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'query',
+          cogneeUrl,
+          payload: {
+            question: q,
+            dataset_name: cogneeDataset,
+            search_type: cogneeSearchType,
+            llm_provider: provider,
+            llm_api_key: apiKey,
+            llm_model: model,
+          },
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; answer?: string; error?: string };
+      if (!res.ok || !data.ok) {
+        setCogneeError(data.error || 'Cognee query failed');
+      } else {
+        setCogneeHistory((prev) => [
+          { question: q, answer: data.answer || 'No answer returned.', searchType: cogneeSearchType },
+          ...prev,
+        ]);
+        if (!customPrompt) setCogneeQuestion('');
+      }
+    } catch (err) {
+      setCogneeError(err instanceof Error ? err.message : 'Query failed');
+    } finally {
+      setCogneeQuerying(false);
+    }
+  };
+
+  const resetCognee = async () => {
+    setCogneeError(null);
+    try {
+      const res = await fetch('/api/cognee', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'reset',
+          cogneeUrl,
+          payload: { dataset_name: cogneeDataset },
+        }),
+      });
+      const data = (await res.json()) as { ok?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        setCogneeError(data.error || 'Reset failed');
+      } else {
+        setCogneeSyncedCount(null);
+        setCogneeHistory([]);
+      }
+    } catch (err) {
+      setCogneeError(err instanceof Error ? err.message : 'Reset failed');
+    }
+  };
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
       {/* Header */}
-      <header className="mb-8 flex flex-col justify-between gap-4 border-b border-slate-800 pb-6 sm:flex-row sm:items-center">
+      <header className="mb-6 flex flex-col justify-between gap-4 border-b border-slate-800 pb-6 sm:flex-row sm:items-center">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-blue-400">
             <Sparkles className="h-4 w-4" />
@@ -318,7 +485,7 @@ export default function JudgeCompanionPage() {
             Your Companion Judge
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            GitHub commit forensics, live demo health checks, and Bring-Your-Own-AI rubric scoring. Zero database required.
+            GitHub commit forensics, live demo health checks, Bring-Your-Own-AI scoring, and optional Cognee cross-repo memory.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -341,11 +508,42 @@ export default function JudgeCompanionPage() {
         </div>
       </header>
 
-      {/* Configuration Grid */}
-      <div className="grid gap-6 lg:grid-cols-3">
-        {/* 1. AI Brain (BYOK) */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-          <div className="mb-4 flex items-center justify-between">
+      {/* Mode Tabs */}
+      <div className="mb-6 flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => setActiveTab('evaluate')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+            activeTab === 'evaluate'
+              ? 'bg-blue-600 text-white shadow'
+              : 'border border-slate-800 bg-slate-900/70 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <GitCommit className="h-4 w-4" />
+          Evaluate &amp; Rank
+        </button>
+        <button
+          onClick={() => setActiveTab('cognee')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-sm font-medium transition ${
+            activeTab === 'cognee'
+              ? 'bg-purple-600 text-white shadow'
+              : 'border border-slate-800 bg-slate-900/70 text-slate-300 hover:bg-slate-800'
+          }`}
+        >
+          <Brain className="h-4 w-4" />
+          Cross-Repo Memory (Cognee)
+          {cogneeSyncedCount !== null && (
+            <span className="rounded-full bg-white/20 px-2 py-0.5 text-[11px]">{cogneeSyncedCount} synced</span>
+          )}
+        </button>
+      </div>
+
+      {activeTab === 'evaluate' ? (
+        <>
+          {/* Configuration Grid */}
+          <div className="grid gap-6 lg:grid-cols-3">
+            {/* 1. AI Brain (BYOK) */}
+            <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+              <div className="mb-4 flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-base font-semibold text-white">
               <Bot className="h-4 w-4 text-blue-400" />
               1. Plug Your AI Brain (BYOK)
@@ -806,6 +1004,174 @@ export default function JudgeCompanionPage() {
           </div>
         )}
       </section>
+        </>
+      ) : (
+        <div className="space-y-6">
+          {/* Cognee Sidecar Connection & Sync */}
+          <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+                  <Brain className="h-4 w-4 text-purple-400" />
+                  Cognee Knowledge Graph Sidecar (Apache-2.0)
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Sync evaluated repos into open-source Cognee so judges can ask cross-repo questions. No Cognee account or paid plan required.
+                </p>
+              </div>
+              {cogneeHealth.checked && (
+                <span
+                  className={`rounded-full px-3 py-1 text-xs font-medium ${
+                    cogneeHealth.ok && cogneeHealth.cogneeAvailable
+                      ? 'bg-emerald-500/15 text-emerald-300'
+                      : cogneeHealth.ok
+                      ? 'bg-amber-500/15 text-amber-300'
+                      : 'bg-rose-500/15 text-rose-300'
+                  }`}
+                >
+                  {cogneeHealth.ok && cogneeHealth.cogneeAvailable
+                    ? 'Sidecar Online (Cognee Ready)'
+                    : cogneeHealth.ok
+                    ? 'Sidecar Online (pip install cognee needed)'
+                    : 'Sidecar Offline'}
+                </span>
+              )}
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-12">
+              <div className="md:col-span-5">
+                <label className="mb-1 block text-xs font-medium text-slate-400">Cognee Sidecar URL</label>
+                <input
+                  value={cogneeUrl}
+                  onChange={(e) => setCogneeUrl(e.target.value)}
+                  placeholder="http://localhost:8000"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-purple-500 focus:outline-none"
+                />
+              </div>
+              <div className="md:col-span-3">
+                <label className="mb-1 block text-xs font-medium text-slate-400">Dataset Name</label>
+                <input
+                  value={cogneeDataset}
+                  onChange={(e) => setCogneeDataset(e.target.value)}
+                  placeholder="hackathon_submissions"
+                  className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-purple-500 focus:outline-none"
+                />
+              </div>
+              <div className="flex flex-wrap items-end gap-2 md:col-span-4">
+                <button
+                  onClick={checkCogneeHealth}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-slate-200 hover:bg-slate-800"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Check Health
+                </button>
+                <button
+                  onClick={syncToCognee}
+                  disabled={cogneeSyncing || results.length === 0}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  {cogneeSyncing ? 'Building Graph...' : `Sync ${results.length} Evaluated Repo(s)`}
+                </button>
+                <button
+                  onClick={resetCognee}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-medium text-rose-300 hover:bg-slate-800"
+                  title="Clear Cognee graph memory"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Reset
+                </button>
+              </div>
+            </div>
+
+            {results.length === 0 && (
+              <p className="mt-3 text-xs text-amber-300">
+                Tip: Run <strong>Evaluate Team(s)</strong> in the first tab first so there are evaluated repos to sync into Cognee.
+              </p>
+            )}
+            {cogneeHealth.error && <p className="mt-3 text-xs text-rose-300">{cogneeHealth.error}</p>}
+            {cogneeError && <p className="mt-3 text-xs text-rose-300">{cogneeError}</p>}
+          </section>
+
+          {/* Cross-Repo Q&A */}
+          <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-base font-semibold text-white">Cross-Repo Q&amp;A Across All Submissions</h2>
+              <select
+                value={cogneeSearchType}
+                onChange={(e) =>
+                  setCogneeSearchType(e.target.value as 'GRAPH_COMPLETION' | 'INSIGHTS' | 'CHUNKS')
+                }
+                className="rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white focus:border-purple-500 focus:outline-none"
+              >
+                <option value="GRAPH_COMPLETION">Graph Completion (Recommended)</option>
+                <option value="INSIGHTS">Graph Insights</option>
+                <option value="CHUNKS">Direct Chunk Search</option>
+              </select>
+            </div>
+
+            <div className="mb-3 flex flex-wrap gap-2">
+              {[
+                'Which teams built genuine custom backends vs starter templates?',
+                'Which projects are best suited for Open Source & Public Welfare?',
+                'Compare the technical depth and red flags of the top 3 teams.',
+                'Are any two submissions solving the exact same problem or sharing code?',
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  onClick={() => askCognee(preset)}
+                  disabled={cogneeQuerying}
+                  className="rounded-full border border-slate-700 bg-slate-950 px-3 py-1 text-xs text-slate-300 hover:border-purple-500 hover:text-white disabled:opacity-50"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+
+            <div className="flex gap-2">
+              <input
+                value={cogneeQuestion}
+                onChange={(e) => setCogneeQuestion(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !cogneeQuerying) askCognee();
+                }}
+                placeholder="Ask anything across all synced hackathon repositories..."
+                className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-purple-500 focus:outline-none"
+              />
+              <button
+                onClick={() => askCognee()}
+                disabled={cogneeQuerying || !cogneeQuestion.trim()}
+                className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-purple-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-purple-500 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" />
+                {cogneeQuerying ? 'Thinking...' : 'Ask'}
+              </button>
+            </div>
+
+            <div className="mt-5 space-y-3">
+              {cogneeHistory.length === 0 ? (
+                <div className="rounded-lg border border-dashed border-slate-800 py-10 text-center text-xs text-slate-400">
+                  Sync your evaluated teams above, then ask a cross-repo question or click one of the quick prompts.
+                </div>
+              ) : (
+                cogneeHistory.map((item, i) => (
+                  <div key={i} className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <span className="text-sm font-semibold text-purple-300">{item.question}</span>
+                      <span className="rounded bg-slate-800 px-2 py-0.5 text-[10px] text-slate-400">
+                        {item.searchType}
+                      </span>
+                    </div>
+                    <div className="whitespace-pre-wrap text-sm leading-relaxed text-slate-200">
+                      {item.answer}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </section>
+        </div>
+      )}
     </div>
   );
 }
