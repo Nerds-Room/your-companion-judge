@@ -1,0 +1,44 @@
+<div align="center">
+
+# Your Companion Judge
+
+**Open-source AI Hackathon Judging Companion by [Nerds Room](https://www.nerdsroom.org)**  
+GitHub repo forensics · Live demo health checks · Bring-Your-Own-AI (BYOK) rubric scoring
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](./LICENSE)
+[![NWoC '27](https://img.shields.io/badge/NWoC-'27-2563EB?style=for-the-badge)](https://github.com/Nerds-Room/nwoc-2027)
+
+</div>
+
+---
+
+## Why Your Companion Judge?
+
+Hackathon organizers, mentors, and judges waste hours manually opening hundreds of GitHub repos, checking whether a project was pre-built before the hackathon, testing broken demo links, and writing rubric feedback.
+
+**Your Companion Judge v1** is a **100% stateless, zero-database** Next.js Control Panel anyone - including **student clubs, NGOs, civic hackathons, and community organizers** - can deploy for free on Netlify or Vercel.
+
+## Features (v1)
+- **GitHub Repo Forensics (Zero AI required):**
+  - Checks `created_at` against your hackathon start time (flags pre-built repos)
+  - Counts commits **inside**, **before**, and **after** the hackathon window
+  - Flags single-commit dumps, missing READMEs, and unique contributor count
+- **Live Demo URL Health Check:** Verifies HTTP status, latency, and page title
+- **Plug Your Own AI Brain (BYOK):**
+  - Free-tier friendly: **Google Gemini**, **Groq**, **OpenRouter (`:free` models)**, **Ollama / LM Studio (local)**
+  - Frontier models: **OpenAI (ChatGPT)**, **Anthropic (Claude)**, **xAI (Grok)**
+  - Deterministic **Forensic-Only** mode if no AI key is provided
+- **Custom Rubric & Human Override:** Edit criteria/weights, adjust final scores manually, and export ranked results to CSV.
+
+## Quick Start
+
+```bash
+git clone https://github.com/Nerds-Room/your-companion-judge.git
+cd your-companion-judge
+npm install
+npm run dev
+```
+Open `http://localhost:3000`.
+
+## Public Welfare & Open Source
+Released under the **MIT License**. Free for student communities, non-profits, universities, and public-welfare hackathons to use, customize, and self-host.

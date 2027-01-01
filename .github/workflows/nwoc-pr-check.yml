@@ -1,0 +1,50 @@
+name: NWoC PR Quality Gate
+
+on:
+  pull_request_target:
+    types: [opened, edited, reopened]
+
+permissions:
+  pull-requests: write
+  issues: write
+
+jobs:
+  check_issue_link:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            if (!pr) return;
+            const body = pr.body || '';
+            const hasLink = /(closes|fixes|resolves)\s+#\d+/i.test(body);
+            const hasProof = body.includes('Proof of Work') && body.length > 160;
+            const label = 'needs-issue-link';
+
+            if (!hasLink) {
+              if (context.payload.action === 'opened') {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  body:
+                    `Hey @${pr.user.login}, thanks for opening a PR in **NWoC '27**!\n\n` +
+                    `Please link the issue you were assigned to using \`Closes #ISSUE_NUMBER\` in your PR description so mentors can review and score it automatically.` +
+                    (hasProof ? '' : `\n\nAlso remember to include **test output or screenshots** under *Proof of Work*.`),
+                });
+              }
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                labels: [label],
+              });
+            } else {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                name: label,
+              }).catch(() => {});
+            }

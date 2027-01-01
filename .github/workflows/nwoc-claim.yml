@@ -1,0 +1,78 @@
+name: NWoC Issue Claim Bot
+
+on:
+  issue_comment:
+    types: [created]
+
+permissions:
+  issues: write
+
+jobs:
+  handle_claim:
+    if: github.event.issue.pull_request == null && (startsWith(github.event.comment.body, '/claim') || startsWith(github.event.comment.body, '/unclaim'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const issue = context.payload.issue;
+            const user = context.payload.comment.user.login;
+            const body = context.payload.comment.body.trim();
+            const isUnclaim = body.startsWith('/unclaim');
+
+            if (isUnclaim) {
+              const isAssigned = issue.assignees.some((a) => a.login === user);
+              if (!isAssigned) {
+                return;
+              }
+              await github.rest.issues.removeAssignees({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                assignees: [user],
+              });
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `Unassigned @${user}. This issue is open again for someone else to \`/claim\`!`,
+              });
+              return;
+            }
+
+            if (issue.assignees.length > 0) {
+              const current = issue.assignees.map((a) => `@${a.login}`).join(', ');
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `This issue is already assigned to ${current}. Pick another open issue or ask a mentor if it has been inactive for 48+ hours.`,
+              });
+              return;
+            }
+
+            // Enforce max 2 active assigned issues across the org
+            const q = `org:${context.repo.owner} is:issue is:open assignee:${user} label:nwoc:L1,nwoc:L2,nwoc:L3`;
+            const { data } = await github.rest.search.issuesAndPullRequests({ q });
+            if (data.total_count >= 2) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                body: `@${user} You already have **${data.total_count} active NWoC issues** assigned. Please ship or \`/unclaim\` one before claiming another.`,
+              });
+              return;
+            }
+
+            await github.rest.issues.addAssignees({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              assignees: [user],
+            });
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: issue.number,
+              body: `Assigned to @${user}! Open a **Draft/WIP PR** or drop a progress update within **48 hours** to keep your claim active. Comment \`/unclaim\` if you need to release it.`,
+            });
