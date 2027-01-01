@@ -7,6 +7,8 @@ GitHub repo forensics · Live demo health checks · Bring-Your-Own-AI (BYOK) rub
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-F59E0B?style=for-the-badge)](./LICENSE)
 [![NWoC '27](https://img.shields.io/badge/NWoC-'27-2563EB?style=for-the-badge)](https://github.com/Nerds-Room/nwoc-2027)
+[![Deploy with Vercel](https://img.shields.io/badge/Deploy-Vercel-000000?style=for-the-badge&logo=vercel&logoColor=white)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2FNerds-Room%2Fyour-companion-judge)
+[![Deploy to Netlify](https://img.shields.io/badge/Deploy-Netlify-00C7B7?style=for-the-badge&logo=netlify&logoColor=white)](https://app.netlify.com/start/deploy?repository=https://github.com/Nerds-Room/your-companion-judge)
 
 </div>
 
